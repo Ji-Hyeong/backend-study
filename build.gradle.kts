@@ -27,6 +27,9 @@ subprojects {
 	apply(plugin = "org.springframework.boot")
 	apply(plugin = "io.spring.dependency-management")
 
+	// Docker 29는 API 1.40 미만 클라이언트를 거부한다. Spring Boot 3.5.3이 관리하는 버전으로는 연결할 수 없다.
+	extra["testcontainers.version"] = "1.21.4"
+
 	extensions.configure<JavaPluginExtension> {
 		toolchain {
 			languageVersion = JavaLanguageVersion.of(17)
