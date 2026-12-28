@@ -4,7 +4,7 @@
 
 Kotlin과 Spring Boot로 백엔드 주제를 직접 구현하고 복습하는 저장소입니다.
 
-트랜잭션, 동시성, 캐시, 인증을 작은 애플리케이션과 테스트로 나누어 정리합니다. 궁금한 동작을 테스트로 재현한 뒤, 구현 방식과 한계를 문서에 남깁니다.
+트랜잭션, 동시성, 캐시, 인증을 작은 애플리케이션과 테스트로 나누어 정리합니다. 쿼리 튜닝은 SQL 스크립트로 실행 계획을 비교합니다. 궁금한 동작을 테스트로 재현한 뒤, 구현 방식과 한계를 문서에 남깁니다.
 
 ## 공부한 내용
 
@@ -14,6 +14,7 @@ Kotlin과 Spring Boot로 백엔드 주제를 직접 구현하고 복습하는 �
 | `apps:concurrency` | lost update, JVM·DB·Redis 락, 낙관적 락 재시도 | [Concurrency](docs/concurrency.md) |
 | `apps:cache` | Cache-Aside, cache stampede, stale data, negative caching | [Cache](docs/cache.md) |
 | `apps:auth` | JWT, Refresh Token Rotation, OIDC, RBAC·ReBAC·ABAC | [Authentication](docs/auth.md) |
+| `experiments/query` | PostgreSQL 복합·부분 인덱스, 커서 페이지네이션, 실행 계획 비교 | [Query](docs/query.md) |
 
 ## 구성
 
