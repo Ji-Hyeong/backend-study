@@ -6,6 +6,7 @@
 - Keycloak 개발 realm은 `docker/keycloak/import/backend-study-realm.json`에서 관리합니다.
 
 ## 프로젝트 변경 이력
+- 2026-12-28: Docker 29가 요구하는 최소 API 버전에 맞도록 Testcontainers를 1.21.4로 올려 CI 연결 실패를 수정.
 - 2026-12-28: `experiments/query`에 주문 100만 건으로 복합 인덱스, 부분 인덱스, OFFSET·커서 페이지네이션의 실행 계획을 비교하는 SQL 스크립트와 문서를 추가.
 - 2026-09-05: GitHub Actions의 Node 20 지원 종료 경고를 제거하도록 Checkout과 Java 설정 액션을 현재 안정 버전으로 갱신.
 - 2026-09-04: 공개 문서의 작업 목적이 학습과 재현에 집중되도록 프로젝트 변경 이력의 표현을 정리.
