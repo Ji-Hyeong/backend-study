@@ -5,6 +5,7 @@ import com.jihyeong.study.transaction.domain.StudyOrderRepository
 import com.jihyeong.study.transaction.support.StudyStepLogger.scenario
 import com.jihyeong.study.transaction.support.StudyStepLogger.state
 import com.jihyeong.study.transaction.support.StudyStepLogger.step
+import java.time.Instant
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
@@ -66,15 +67,14 @@ class OutboxInboxTransactionTests @Autowired constructor(
 		publicationStore.failNextMark = true
 
 		step(1, "브로커 전송은 성공하지만 PUBLISHED 기록 전에 프로세스가 실패한다.")
-		assertThrows(IllegalStateException::class.java) {
-			outboxRelay.relayPending()
-		}
+		val firstAttemptAt = Instant.now()
+		assertThat(outboxRelay.relayPending(now = firstAttemptAt)).isZero()
 		val pending = requireNotNull(outboxEventRepository.findByEventId(created.eventId))
 		state("publishedMessages={}, outboxStatus={}", eventPublisher.publishedMessages.size, pending.status)
 		assertThat(pending.status).isEqualTo(OutboxEventStatus.PENDING)
 
 		step(2, "다음 relay는 같은 eventId를 다시 전송한 뒤 PUBLISHED로 기록한다.")
-		outboxRelay.relayPending()
+		outboxRelay.relayPending(now = firstAttemptAt.plusSeconds(3))
 		val published = requireNotNull(outboxEventRepository.findByEventId(created.eventId))
 		state("publishedEventIds={}, outboxStatus={}", eventPublisher.publishedMessages.map { it.eventId }, published.status)
 		assertThat(eventPublisher.publishedMessages.map { it.eventId }).containsExactly(created.eventId, created.eventId)

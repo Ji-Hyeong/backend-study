@@ -15,6 +15,8 @@ enum class OutboxEventStatus {
 	PENDING,
 	PUBLISHING,
 	PUBLISHED,
+	/** 재시도 한도를 넘겨 자동 발행에서 제외한 이벤트. 원인을 고친 뒤 사람이 다시 넣는다. */
+	DEAD,
 }
 
 enum class StudyEventType {
@@ -48,6 +50,11 @@ class OutboxEvent(
 	var leaseExpiresAt: Instant? = null,
 	@Column(name = "publish_attempts", nullable = false)
 	var publishAttempts: Int = 0,
+	/** 이 시각 전에는 다시 발행하지 않는다. 비어 있으면 바로 발행할 수 있다. */
+	@Column(name = "next_attempt_at")
+	var nextAttemptAt: Instant? = null,
+	@Column(name = "last_error", length = 500)
+	var lastError: String? = null,
 	@Column(name = "published_at")
 	var publishedAt: Instant? = null,
 ) {
