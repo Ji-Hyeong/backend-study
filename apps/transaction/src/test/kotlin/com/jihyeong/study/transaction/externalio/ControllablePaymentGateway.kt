@@ -51,6 +51,10 @@ class ControllablePaymentGateway : PaymentGateway {
 		lookupResults[paymentKey] = PaymentLookupResult.Approved(paymentKey, orderId, amount)
 	}
 
+	fun returnDeclinedOnLookup(paymentKey: String, code: String) {
+		lookupResults[paymentKey] = PaymentLookupResult.Declined(code)
+	}
+
 	fun clear() {
 		nextConfirmation = PaymentConfirmation.Approved
 		nextApprovalResult = null

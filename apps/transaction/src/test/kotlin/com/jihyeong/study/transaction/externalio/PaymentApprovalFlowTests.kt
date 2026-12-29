@@ -75,6 +75,24 @@ class PaymentApprovalFlowTests @Autowired constructor(
 	}
 
 	@Test
+	fun `미확정 결제를 조회한 결과가 거절이면 PAYMENT_FAILED로 확정한다`() {
+		val order = paymentApprovalService.createOrder("ticket", 15_000)
+		paymentGateway.nextConfirmation = PaymentConfirmation.Unavailable
+
+		scenario("Payment Unknown -> Failed: 미확정 결제는 거절로도 확정될 수 있어야 한다")
+		step(1, "승인 요청이 타임아웃되어 PAYMENT_UNKNOWN을 기록한다.")
+		val unknown = paymentApprovalService.confirm(order.orderId, "payment-key-6", 15_000)
+		assertThat(unknown.status).isEqualTo(PaymentOrderStatus.PAYMENT_UNKNOWN)
+
+		step(2, "PG 조회 결과가 거절이면 PAYMENT_FAILED와 거절 코드를 저장한다.")
+		paymentGateway.returnDeclinedOnLookup("payment-key-6", "REJECT_CARD_PAYMENT")
+		val reconciled = paymentApprovalService.reconcile(order.orderId)
+		state("before={}, after={}", unknown.status, reconciled.status)
+		assertThat(reconciled.status).isEqualTo(PaymentOrderStatus.PAYMENT_FAILED)
+		assertThat(reconciled.failureCode).isEqualTo("REJECT_CARD_PAYMENT")
+	}
+
+	@Test
 	fun `요청 금액이 주문 금액과 다르면 PG를 호출하지 않는다`() {
 		val order = paymentApprovalService.createOrder("ticket", 15_000)
 
