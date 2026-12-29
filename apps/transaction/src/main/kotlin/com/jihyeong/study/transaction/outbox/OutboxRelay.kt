@@ -85,29 +85,51 @@ class JpaOutboxPublicationStore(
 	}
 }
 
-data class ClaimedOutboxEvent(val eventId: String, val message: StudyEventMessage)
+@Component
+class LoggingOutboxDeadLetterNotifier : OutboxDeadLetterNotifier {
+
+	override fun notify(event: ClaimedOutboxEvent, cause: Throwable) {
+		log.error("Outbox 이벤트 격리: eventId={}, type={}, aggregateId={}, attempts={}", event.eventId, event.message.eventType, event.message.aggregateId, event.attempts, cause)
+	}
+
+	private companion object {
+		val log = LoggerFactory.getLogger(LoggingOutboxDeadLetterNotifier::class.java)
+	}
+}
+
+data class ClaimedOutboxEvent(val eventId: String, val message: StudyEventMessage, val attempts: Int)
 
 @Service
 class OutboxClaimService(
 	private val outboxEventRepository: OutboxEventRepository,
 ) {
 	@Transactional
-	fun claim(workerId: String, limit: Int = 100): List<ClaimedOutboxEvent> {
-		val now = Instant.now()
+	fun claim(workerId: String, now: Instant, limit: Int = 100): List<ClaimedOutboxEvent> {
 		val leaseExpiresAt = now.plus(LEASE_DURATION)
 		return outboxEventRepository.findClaimableIds(now, OutboxEventStatus.PENDING, OutboxEventStatus.PUBLISHING, org.springframework.data.domain.PageRequest.of(0, limit)).mapNotNull { id ->
 			if (outboxEventRepository.claim(id, workerId, now, leaseExpiresAt, OutboxEventStatus.PENDING, OutboxEventStatus.PUBLISHING) == 0) null
-			else outboxEventRepository.findById(id).orElseThrow().let { ClaimedOutboxEvent(it.eventId, it.toMessage()) }
+			else outboxEventRepository.findById(id).orElseThrow().let { ClaimedOutboxEvent(it.eventId, it.toMessage(), it.publishAttempts) }
 		}
 	}
 
+	/** 현재 worker가 점유한 이벤트만 갱신한다. 이번 실패로 격리했으면 true를 돌려준다. */
 	@Transactional
-	fun release(eventId: String, workerId: String) {
-		outboxEventRepository.release(eventId, workerId, OutboxEventStatus.PENDING, OutboxEventStatus.PUBLISHING)
+	fun recordFailure(event: ClaimedOutboxEvent, workerId: String, cause: Throwable, now: Instant): Boolean {
+		val delay = OutboxRetryPolicy.delayAfter(event.attempts)
+		val nextStatus = if (delay == null) OutboxEventStatus.DEAD else OutboxEventStatus.PENDING
+		val lastError = (cause.message ?: cause.javaClass.name).take(LAST_ERROR_LENGTH)
+		val updated = outboxEventRepository.recordFailure(event.eventId, workerId, nextStatus, delay?.let(now::plus), lastError, OutboxEventStatus.PUBLISHING)
+		return updated == 1 && nextStatus == OutboxEventStatus.DEAD
 	}
+
+	/** 원인을 고친 뒤 운영자가 호출한다. eventId가 같으므로 이미 전달됐더라도 소비자 Inbox가 중복을 막는다. */
+	@Transactional
+	fun requeueDead(eventId: String): Boolean =
+		outboxEventRepository.requeueDead(eventId, OutboxEventStatus.PENDING, OutboxEventStatus.DEAD) == 1
 
 	private companion object {
 		val LEASE_DURATION: Duration = Duration.ofSeconds(30)
+		const val LAST_ERROR_LENGTH = 500
 	}
 }
 
@@ -116,25 +138,42 @@ class OutboxRelay(
 	private val outboxClaimService: OutboxClaimService,
 	private val eventPublisher: StudyEventPublisher,
 	private val publicationStore: OutboxPublicationStore,
+	private val deadLetterNotifier: OutboxDeadLetterNotifier,
 ) {
 
 	/**
 	 * 전송 성공 뒤 완료 기록 전에 중단되면 이벤트는 다시 발행된다. 이 메서드는 중복을 제거하지 않고
 	 * at-least-once 발행을 보장하며, 중복 방어는 소비자 Inbox가 담당한다.
+	 *
+	 * 한 이벤트의 실패가 뒤의 이벤트를 막지 않도록 실패를 기록하고 다음 이벤트로 넘어간다.
+	 * 발행까지 끝난 이벤트 수를 돌려준다.
 	 */
-	fun relayPending(workerId: String = instanceWorkerId): Int {
-		val events = outboxClaimService.claim(workerId)
-		events.forEach { event ->
+	fun relayPending(workerId: String = instanceWorkerId, now: Instant = Instant.now()): Int {
+		var published = 0
+		for (event in outboxClaimService.claim(workerId, now)) {
 			try {
-				log.info("Outbox 브로커 전송 시작: eventId={}, workerId={}", event.eventId, workerId)
+				log.info("Outbox 브로커 전송 시작: eventId={}, workerId={}, attempts={}", event.eventId, workerId, event.attempts)
 				eventPublisher.publish(event.message)
 				publicationStore.markPublished(event.eventId, workerId)
+				published++
 			} catch (exception: RuntimeException) {
-				outboxClaimService.release(event.eventId, workerId)
-				throw exception
+				handleFailure(event, workerId, exception, now)
+				// 종료 신호를 받았으면 남은 이벤트를 실패로 세지 않는다. lease가 만료되면 다른 worker가 이어받는다.
+				if (Thread.currentThread().isInterrupted) return published
 			}
 		}
-		return events.size
+		return published
+	}
+
+	private fun handleFailure(event: ClaimedOutboxEvent, workerId: String, cause: RuntimeException, now: Instant) {
+		log.warn("Outbox 발행 실패: eventId={}, attempts={}, cause={}", event.eventId, event.attempts, cause.message)
+		if (!outboxClaimService.recordFailure(event, workerId, cause, now)) return
+		try {
+			deadLetterNotifier.notify(event, cause)
+		} catch (exception: RuntimeException) {
+			// 알림 실패가 나머지 이벤트 발행을 막지 않게 한다. 격리 상태는 DB에 남아 있다.
+			log.error("Outbox 격리 알림 실패: eventId={}", event.eventId, exception)
+		}
 	}
 
 	private companion object {

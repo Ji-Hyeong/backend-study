@@ -17,6 +17,10 @@ class OutboxTestConfiguration {
 
 	@Bean
 	@Primary
+	fun outboxDeadLetterNotifier(): CapturingDeadLetterNotifier = CapturingDeadLetterNotifier()
+
+	@Bean
+	@Primary
 	fun outboxPublicationStore(delegate: JpaOutboxPublicationStore): ControllableOutboxPublicationStore =
 		ControllableOutboxPublicationStore(delegate)
 }
@@ -25,12 +29,26 @@ class CapturingStudyEventPublisher : StudyEventPublisher {
 
 	val publishedMessages = mutableListOf<StudyEventMessage>()
 
+	/** 브로커가 항상 거절하는 aggregate를 흉내 낸다. */
+	val rejectedAggregateIds = mutableSetOf<String>()
+
 	override fun publish(message: StudyEventMessage) {
+		if (message.aggregateId in rejectedAggregateIds) throw IllegalStateException("브로커가 메시지를 거절했습니다")
 		publishedMessages += message
 	}
 
 	fun clear() {
 		publishedMessages.clear()
+		rejectedAggregateIds.clear()
+	}
+}
+
+class CapturingDeadLetterNotifier : OutboxDeadLetterNotifier {
+
+	val notifiedEventIds = mutableListOf<String>()
+
+	override fun notify(event: ClaimedOutboxEvent, cause: Throwable) {
+		notifiedEventIds += event.eventId
 	}
 }
 

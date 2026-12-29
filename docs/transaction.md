@@ -244,7 +244,7 @@ Spring의 기본 롤백 규칙에서 runtime exception과 checked exception은 �
 ### 재현 시나리오
 
 1. `OrderOutboxService`는 주문과 `PENDING` Outbox 이벤트를 같은 로컬 트랜잭션에서 저장한다. 이후 외부 트랜잭션이 롤백되면 주문과 이벤트 모두 사라진다.
-2. `OutboxRelay`는 `PENDING` 이벤트를 발행한 뒤에만 `PUBLISHED`로 기록한다. 전송 성공 후 완료 기록에 실패하면 이벤트는 `PENDING`으로 남고, 다음 릴레이가 같은 `eventId`를 다시 전송한다.
+2. `OutboxRelay`는 `PENDING` 이벤트를 발행한 뒤에만 `PUBLISHED`로 기록한다. 전송 성공 후 완료 기록에 실패하면 이벤트는 `PENDING`으로 남고, 재시도 간격이 지난 뒤 같은 `eventId`를 다시 전송한다.
 3. 소비자는 Inbox의 `eventId` 유니크 제약을 먼저 확보하고 감사 로그를 같은 새 트랜잭션에서 저장한다. 중복 전달은 유니크 제약 위반으로 감지해 이미 처리한 이벤트로 종료한다.
 
 ### 복기 포인트
@@ -326,7 +326,7 @@ STUDY_OUTBOX_KAFKA_ENABLED=true ./gradlew :apps:transaction:bootRun
 
 - relay는 후보 ID를 읽은 뒤 `PENDING` 또는 lease가 만료된 `PUBLISHING` 행만 compare-and-set update로 claim한다. 같은 행을 본 worker 중 update에 성공한 하나만 발행한다.
 - claim은 `PUBLISHING`, worker ID, 30초 lease 만료 시각, 시도 횟수를 기록한다. 브로커 ACK 뒤 같은 worker만 `PUBLISHED`로 전이할 수 있다.
-- 발행 또는 완료 기록 실패 시 현재 worker의 lease만 즉시 `PENDING`으로 반환한다. 브로커가 이미 받았을 수 있으므로 소비자 Inbox의 중복 방어는 계속 필요하다.
+- 발행 또는 완료 기록 실패 시 현재 worker의 lease만 `PENDING`으로 반환하고 다음 시도 시각을 남긴다. 브로커가 이미 받았을 수 있으므로 소비자 Inbox의 중복 방어는 계속 필요하다.
 - 프로세스 중단처럼 release 코드가 실행되지 않는 경우에는 lease 만료 뒤 다른 worker가 재claim한다.
 - 테스트 로그에서 worker-a 발행 뒤 worker-b가 같은 이벤트를 claim하지 못하는지 확인한다.
 
@@ -342,3 +342,44 @@ STUDY_OUTBOX_KAFKA_ENABLED=true ./gradlew :apps:transaction:bootRun
 - 소비 중 발생한 다른 예외도 숨기지 않고 Kafka 오류 처리기로 전파한다. 기본 오류 처리기는 재시도 후 DLT로 보낸다.
 - 기본 설정은 1초 간격으로 2회 재시도한다. 그래도 순서 공백이 해소되지 않으면 같은 파티션의 `transaction.study.events.DLT`로 전송한다.
 - DLT에는 원본 record key와 headers가 보존되므로 운영자는 aggregate ID와 event ID를 기준으로 누락된 이전 버전을 조사·재발행할 수 있다.
+
+## 14. Outbox Relay Retry And Dead Letter
+
+### 학습 질문
+
+맨 앞 이벤트 하나가 계속 실패하면 뒤의 정상 이벤트는 어떻게 되는가? 잠깐의 브로커 장애와 영원히 실패하는 메시지를 같은 재시도 정책으로 처리하려면 무엇이 필요한가?
+
+### 기존 문제
+
+기존 relay는 실패한 이벤트를 `PENDING`으로 되돌린 뒤 예외를 던져 반복을 끝냈다. 후보를 ID 순으로 조회하므로 다음 실행에서도 같은 이벤트가 맨 앞에 왔고, 뒤의 이벤트는 한 번도 발행되지 않았다.
+
+이벤트 100건 중 1번만 항상 실패하는 상황을 1초 간격으로 1시간 동안 모의 실행했다. 스크립트는 `experiments/outbox/compare_policies.py`이며, relay와 같은 상태 전이를 가상 시각으로 재현한다.
+
+| 정책 | 나머지 99건 완료 | 1번 시도 |
+| --- | --- | --- |
+| 기존 | 완료되지 않음 | 3,600회 |
+| 시도 횟수가 적은 순으로 조회 | 32초 | 3,600회 |
+| 다음으로 넘어감 + 백오프 + 10회 한도 | 1초 | 10회 |
+
+브로커가 120초 동안 모든 발행을 거절하는 상황도 비교했다.
+
+| 정책 | 결과 | 발행 호출 |
+| --- | --- | --- |
+| 10회 한도, 간격 없음 | 정상 이벤트 100건이 모두 격리됨 | 1,000회 |
+| 10회 한도 + 백오프 | 127초에 모두 발행 | 700회 |
+
+횟수 한도만 두면 짧은 장애에도 한도를 모두 쓴다. 한도와 백오프는 함께 설계해야 한다.
+
+### 코드 위치
+
+- 재시도 간격과 한도: `apps/transaction/src/main/kotlin/com/jihyeong/study/transaction/outbox/OutboxRetryPolicy.kt`
+- 실패 기록과 격리: `apps/transaction/src/main/kotlin/com/jihyeong/study/transaction/outbox/OutboxRelay.kt`
+- 테스트: `apps/transaction/src/test/kotlin/com/jihyeong/study/transaction/outbox/OutboxRelayFailureTests.kt`
+
+### 복기 포인트
+
+- 실패를 기록하고 다음 이벤트로 넘어간다. 간격은 2초부터 두 배씩 늘려 최대 5분이다.
+- 10번째 실패에서 `DEAD`로 격리하고 알림 포트를 한 번 호출한다. 마지막 오류는 `last_error`에 남긴다.
+- 알림만으로는 끝나지 않는다. 원인을 고친 뒤 `requeueDead`로 다시 넣는다. `eventId`가 같으므로 이미 전달된 이벤트라도 소비자 Inbox가 중복 효과를 막는다.
+- 실패한 이벤트를 건너뛰면 같은 aggregate의 다음 버전이 먼저 발행될 수 있다. 소비자는 버전 커서로 순서 공백을 감지한다.
+- 모든 이벤트가 같은 시각에 실패하면 재시도도 한꺼번에 몰린다. 규모가 커지면 간격에 무작위 값(jitter)을 더한다.
