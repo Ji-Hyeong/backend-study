@@ -192,7 +192,7 @@ Spring의 기본 롤백 규칙에서 runtime exception과 checked exception은 �
 
 - SQL 표준상 `READ_UNCOMMITTED`는 dirty read를 허용하지만 PostgreSQL은 이를 `READ_COMMITTED`처럼 처리하므로 커밋 전 변경을 읽지 않는다.
 - `READ_COMMITTED`는 다른 트랜잭션이 커밋한 데이터를 다음 조회에서 볼 수 있다.
-- `REPEATABLE_READ`는 트랜잭션 시작 시점의 조회 스냅샷을 유지해 같은 조건의 재조회 결과가 바뀌지 않도록 한다.
+- PostgreSQL의 `REPEATABLE_READ`는 트랜잭션의 첫 쿼리를 실행할 때 만든 스냅샷을 유지해 같은 조건의 재조회 결과가 바뀌지 않도록 한다.
 - JPA 1차 캐시가 격리 수준 차이를 가릴 수 있으므로, 이 예제는 같은 엔티티 `findById` 반복 대신 count 쿼리로 관찰한다.
 - 격리 수준은 DB 구현에 따라 세부 동작이 다를 수 있으므로 사용하는 DB 기준으로 확인해야 한다.
 - 격리 수준만으로 모든 동시성 문제가 해결되지는 않으며, 락/버전/유니크 제약과 함께 설계해야 한다.
