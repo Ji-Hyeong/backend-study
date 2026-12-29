@@ -6,6 +6,7 @@
 - Keycloak 개발 realm은 `docker/keycloak/import/backend-study-realm.json`에서 관리합니다.
 
 ## 프로젝트 변경 이력
+- 2026-12-29: `transaction` 결제에서 `PAYMENT_UNKNOWN` 주문이 PG 조회 결과 거절로 확인돼도 실패로 확정되지 않던 문제를 고치고 재현 테스트를 추가.
 - 2026-12-29: `transaction` Outbox relay에서 한 이벤트의 실패가 뒤를 막던 문제를 고치고, 지수 백오프·10회 한도 격리·알림 포트·재처리 흐름과 테스트를 추가.
 - 2026-12-28: Docker 29가 요구하는 최소 API 버전에 맞도록 Testcontainers를 1.21.4로 올려 CI 연결 실패를 수정.
 - 2026-12-28: `experiments/query`에 주문 100만 건으로 복합 인덱스, 부분 인덱스, OFFSET·커서 페이지네이션의 실행 계획을 비교하는 SQL 스크립트와 문서를 추가.

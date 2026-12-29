@@ -218,7 +218,7 @@ Spring의 기본 롤백 규칙에서 runtime exception과 checked exception은 �
 - `PENDING_PAYMENT` 주문 생성은 먼저 짧은 DB 트랜잭션으로 커밋한다. 원격 PG 호출을 같은 트랜잭션에 넣어 DB 커넥션을 오래 점유하지 않는다.
 - 승인 호출 전에는 `PAYMENT_CONFIRMING` 상태와 `paymentKey`를 저장한다. 프로세스가 원격 승인 뒤 중단되어도 조회 대상으로 남는다.
 - 카드 거절처럼 결과가 확정된 응답은 `PAYMENT_FAILED`로 기록한다. 반면 타임아웃·연결 종료는 승인 여부가 불명확하므로 `PAYMENT_UNKNOWN`으로 두고 재승인하지 않는다.
-- 미확정 결제는 `paymentKey` 조회 또는 웹훅으로 재조정한다. PG 조회 결과의 `orderId`, `amount`를 저장된 주문과 다시 비교한 뒤에만 `PAID`로 전이한다.
+- 미확정 결제는 `paymentKey` 조회 또는 웹훅으로 재조정한다. PG 조회 결과의 `orderId`, `amount`를 저장된 주문과 다시 비교한 뒤에만 `PAID`로 전이한다. 조회 결과가 거절이면 `PAYMENT_FAILED`로 확정한다.
 - 웹훅은 중복 수신될 수 있으므로 같은 `DONE` 이벤트가 와도 `PAID` 상태를 유지하도록 멱등하게 처리한다. 실제 HTTP 어댑터에서는 PG 서명 검증을 끝낸 이벤트만 `PaymentWebhookService`에 전달한다.
 - 승인 후 내부 DB 반영 또는 후속 작업에 실패한 경우에는 먼저 `CANCELLATION_REQUESTED`를 커밋하고, 원격 취소 호출 결과로 `CANCELED`를 반영한다. 취소 타임아웃은 요청 상태를 유지해 재시도 대상으로 남긴다. 운영 환경에서는 이 상태를 Outbox/스케줄러가 조회해 재시도한다.
 - `TossPaymentGateway`는 승인 `POST /v1/payments/confirm`, `paymentKey` 조회, 취소 API의 HTTP 형식을 포트 결과로 변환한다. `study.payment.toss.enabled=true`일 때만 선택되며 secret key는 `STUDY_PAYMENT_TOSS_SECRET_KEY` 환경 변수로 주입한다.
