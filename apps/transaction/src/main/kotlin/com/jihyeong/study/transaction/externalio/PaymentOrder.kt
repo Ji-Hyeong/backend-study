@@ -71,7 +71,7 @@ class PaymentOrder(
 
 	fun markPaymentFailed(failureCode: String) {
 		if (status == PaymentOrderStatus.PAYMENT_FAILED) return
-		require(status in setOf(PaymentOrderStatus.PAYMENT_CONFIRMING, PaymentOrderStatus.PENDING_PAYMENT)) {
+		require(status in setOf(PaymentOrderStatus.PAYMENT_CONFIRMING, PaymentOrderStatus.PAYMENT_UNKNOWN, PaymentOrderStatus.PENDING_PAYMENT)) {
 			"결제 실패로 전이할 수 없는 주문 상태입니다: $status"
 		}
 		this.failureCode = failureCode
